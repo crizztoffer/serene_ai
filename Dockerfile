@@ -5,7 +5,7 @@ RUN apt-get update && apt-get install -y \
     ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
-# Install Ollama manually (no script)
+# Install Ollama (pinned binary)
 RUN curl -L https://github.com/ollama/ollama/releases/download/v0.1.48/ollama-linux-amd64 \
     -o /usr/local/bin/ollama \
     && chmod +x /usr/local/bin/ollama
@@ -17,5 +17,14 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY . .
 
-# Start Ollama + API server
-CMD ["bash", "-c", "ollama serve & sleep 5 && ollama pull llama3 && uvicorn app:app --host 0.0.0.0 --port 8000"]
+# --- IMPORTANT PART ---
+# Start ollama, pull model, then stop it (all in one layer)
+RUN bash -c "\
+    ollama serve & \
+    sleep 5 && \
+    ollama pull llama3 && \
+    pkill ollama \
+"
+
+# --- runtime ---
+CMD ["bash", "-c", "ollama serve & uvicorn app:app --host 0.0.0.0 --port 8000"]
