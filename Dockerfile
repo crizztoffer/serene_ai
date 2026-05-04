@@ -1,9 +1,13 @@
 FROM python:3.11-slim
 
-RUN apt-get update && apt-get install -y curl && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y \
+    curl \
+    ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
 
-# Install Ollama
-RUN curl -fsSL https://ollama.com/install.sh | sh
+# Install Ollama manually (no script)
+RUN curl -L https://github.com/ollama/ollama/releases/latest/download/ollama-linux-amd64 -o /usr/local/bin/ollama \
+    && chmod +x /usr/local/bin/ollama
 
 WORKDIR /app
 
@@ -12,9 +16,5 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY . .
 
-# Preload model (optional but recommended)
-RUN ollama serve & sleep 5 && ollama pull llama3 || true
-
-EXPOSE 8000
-
-CMD bash -c "ollama serve & uvicorn app:app --host 0.0.0.0 --port 8000"
+# Start Ollama + API server
+CMD ["bash", "-c", "ollama serve & sleep 5 && ollama pull llama3 && uvicorn app:app --host 0.0.0.0 --port 8000"]
