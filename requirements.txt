@@ -1,0 +1,5 @@
+httpx
+asyncpg
+sentence-transformers
+uvicorn
+fastapi
