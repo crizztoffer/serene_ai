@@ -15,7 +15,7 @@ logger = logging.getLogger("serene-ai")
 # --- ENV ---
 DB_URL = os.getenv("DATABASE_URL")
 API_KEY = os.getenv("API_KEY", "your-secret")
-OLLAMA_URL = "http://localhost:11434/api/chat"  # FIXED
+OLLAMA_URL = "http://localhost:11434/api/generate"  # FIXED BACK
 
 # --- MODEL ---
 embed_model = SentenceTransformer("all-MiniLM-L6-v2")
@@ -113,9 +113,7 @@ async def generate(req: Prompt):
                 OLLAMA_URL,
                 json={
                     "model": "llama3:instruct",
-                    "messages": [
-                        {"role": "user", "content": req.prompt}
-                    ],
+                    "prompt": req.prompt,
                     "stream": False,
                     "options": {
                         "temperature": 0.9,
@@ -124,7 +122,7 @@ async def generate(req: Prompt):
                 }
             )
 
-        return {"response": res.json()["message"]["content"]}
+        return {"response": res.json()["response"]}
 
     except Exception as e:
         logger.error(f"Generation failed: {e}")
@@ -262,9 +260,7 @@ Respond as Serene:
                 OLLAMA_URL,
                 json={
                     "model": "llama3:instruct",
-                    "messages": [
-                        {"role": "user", "content": prompt}
-                    ],
+                    "prompt": prompt,
                     "stream": False,
                     "options": {
                         "temperature": 0.9,
@@ -274,7 +270,7 @@ Respond as Serene:
             )
 
         return {
-            "response": res.json()["message"]["content"],
+            "response": res.json()["response"],
             "fragments": fragments,
             "prompt": prompt
         }
