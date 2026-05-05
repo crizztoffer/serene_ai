@@ -1,4 +1,5 @@
-httpx
-sentence-transformers
 fastapi
 uvicorn
+httpx
+asyncpg
+sentence-transformers
