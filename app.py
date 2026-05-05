@@ -112,7 +112,7 @@ async def generate(req: Prompt):
             res = await client.post(
                 OLLAMA_URL,
                 json={
-                    "model": "llama3:instruct",
+                    "model": "llama3",
                     "prompt": req.prompt,
                     "stream": False,
                     "options": {
@@ -259,7 +259,7 @@ Respond as Serene:
             res = await client.post(
                 OLLAMA_URL,
                 json={
-                    "model": "llama3:instruct",
+                    "model": "llama3",
                     "prompt": prompt,
                     "stream": False,
                     "options": {
