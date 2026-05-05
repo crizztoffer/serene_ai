@@ -15,7 +15,7 @@ logger = logging.getLogger("serene-ai")
 # --- ENV ---
 DB_URL = os.getenv("DATABASE_URL")
 API_KEY = os.getenv("API_KEY", "your-secret")
-OLLAMA_URL = "http://localhost:11434/api/generate"  # FIXED BACK
+OLLAMA_URL = "http://localhost:11434/api/generate"
 
 # --- MODEL ---
 embed_model = SentenceTransformer("all-MiniLM-L6-v2")
@@ -49,7 +49,8 @@ async def get_connection():
         logger.error(f"DB connection failed: {e}")
         raise
 
-async def get_fragments(embedding, limit=6):
+# 🔥 reduced fragment count (speed win)
+async def get_fragments(embedding, limit=3):
     try:
         conn = await get_connection()
 
@@ -112,11 +113,11 @@ async def generate(req: Prompt):
             res = await client.post(
                 OLLAMA_URL,
                 json={
-                    "model": "llama3",
+                    "model": "phi3",  # 🔥 faster model
                     "prompt": req.prompt,
                     "stream": False,
                     "options": {
-                        "temperature": 0.9,
+                        "temperature": 0.7,  # 🔥 lower = faster
                         "num_predict": 40
                     }
                 }
@@ -259,11 +260,11 @@ Respond as Serene:
             res = await client.post(
                 OLLAMA_URL,
                 json={
-                    "model": "llama3",
+                    "model": "phi3",  # 🔥 faster model
                     "prompt": prompt,
                     "stream": False,
                     "options": {
-                        "temperature": 0.9,
+                        "temperature": 0.7,
                         "num_predict": 40
                     }
                 }
