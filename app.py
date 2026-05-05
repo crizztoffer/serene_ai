@@ -15,7 +15,7 @@ logger = logging.getLogger("serene-ai")
 # --- ENV ---
 DB_URL = os.getenv("DATABASE_URL")
 API_KEY = os.getenv("API_KEY", "your-secret")
-OLLAMA_URL = "http://localhost:11434/api/generate"
+OLLAMA_URL = "http://localhost:11434/api/chat"  # FIXED
 
 # --- MODEL ---
 embed_model = SentenceTransformer("all-MiniLM-L6-v2")
@@ -70,7 +70,7 @@ async def get_fragments(embedding, limit=6):
         logger.error(f"Fragment retrieval failed: {e}")
         return []
 
-# --- NEW: GET ACTIVE PROMPT ---
+# --- GET ACTIVE PROMPT ---
 async def get_active_prompt():
     try:
         conn = await get_connection()
@@ -113,15 +113,18 @@ async def generate(req: Prompt):
                 OLLAMA_URL,
                 json={
                     "model": "llama3:instruct",
-                    "prompt": req.prompt,
+                    "messages": [
+                        {"role": "user", "content": req.prompt}
+                    ],
                     "stream": False,
                     "options": {
-                        "temperature": 0.9
+                        "temperature": 0.9,
+                        "num_predict": 60
                     }
                 }
             )
 
-        return {"response": res.json()["response"]}
+        return {"response": res.json()["message"]["content"]}
 
     except Exception as e:
         logger.error(f"Generation failed: {e}")
@@ -195,7 +198,7 @@ async def add_fragments(data: dict, request: Request):
         logger.error(f"Bulk insert failed: {e}")
         return {"error": str(e)}
 
-# --- NEW: UPDATE PROMPT ---
+# --- UPDATE PROMPT ---
 @app.post("/update-prompt")
 async def update_prompt(data: dict, request: Request):
 
@@ -231,7 +234,6 @@ async def debug_generate(data: dict):
 
     try:
         user_input = data.get("input")
-        username = data.get("username", "Tester")
 
         if not user_input:
             return {"error": "missing input"}
@@ -260,7 +262,9 @@ Respond as Serene:
                 OLLAMA_URL,
                 json={
                     "model": "llama3:instruct",
-                    "prompt": prompt,
+                    "messages": [
+                        {"role": "user", "content": prompt}
+                    ],
                     "stream": False,
                     "options": {
                         "temperature": 0.9,
@@ -270,7 +274,7 @@ Respond as Serene:
             )
 
         return {
-            "response": res.json()["response"],
+            "response": res.json()["message"]["content"],
             "fragments": fragments,
             "prompt": prompt
         }
