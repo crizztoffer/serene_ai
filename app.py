@@ -5,6 +5,7 @@ import asyncpg
 import httpx
 import os
 import logging
+import asyncio
 
 app = FastAPI()
 
@@ -20,7 +21,20 @@ OLLAMA_URL = "http://localhost:11434/api/generate"
 # --- MODEL ---
 embed_model = SentenceTransformer("all-MiniLM-L6-v2")
 
-# --- STARTUP CHECK ---
+# --- OLLAMA WAIT ---
+async def wait_for_ollama():
+    async with httpx.AsyncClient() as client:
+        for _ in range(20):
+            try:
+                r = await client.get("http://localhost:11434/api/tags")
+                if r.status_code == 200:
+                    return True
+            except:
+                pass
+            await asyncio.sleep(0.5)
+    return False
+
+# --- STARTUP ---
 @app.on_event("startup")
 async def startup():
     logger.info("Starting AI service...")
@@ -32,6 +46,26 @@ async def startup():
 
     logger.info("Embedding model loaded")
 
+    # 🔥 wait for ollama
+    ready = await wait_for_ollama()
+    logger.info(f"Ollama ready: {ready}")
+
+    # 🔥 warm model
+    try:
+        async with httpx.AsyncClient(timeout=120) as client:
+            await client.post(
+                OLLAMA_URL,
+                json={
+                    "model": "phi3",
+                    "prompt": "hello",
+                    "stream": False,
+                    "options": {"num_predict": 1}
+                }
+            )
+        logger.info("Model warmed")
+    except Exception as e:
+        logger.error(f"Warmup failed: {e}")
+
 # --- SCHEMAS ---
 class Prompt(BaseModel):
     prompt: str
@@ -39,213 +73,162 @@ class Prompt(BaseModel):
 class EmbedRequest(BaseModel):
     text: str
 
-# --- DB HELPERS ---
+# --- DB ---
 async def get_connection():
-    try:
-        conn = await asyncpg.connect(DB_URL)
-        logger.info("DB connection established")
-        return conn
-    except Exception as e:
-        logger.error(f"DB connection failed: {e}")
-        raise
+    return await asyncpg.connect(DB_URL)
 
-# 🔥 reduced fragment count (speed win)
 async def get_fragments(embedding, limit=3):
-    try:
-        conn = await get_connection()
+    conn = await get_connection()
 
-        rows = await conn.fetch("""
-            SELECT content
-            FROM style_fragments
-            ORDER BY embedding <-> $1
-            LIMIT $2
-        """, embedding, limit)
+    rows = await conn.fetch("""
+        SELECT content
+        FROM style_fragments
+        ORDER BY embedding <-> $1
+        LIMIT $2
+    """, embedding, limit)
 
-        await conn.close()
+    await conn.close()
 
-        logger.info(f"Retrieved {len(rows)} fragments")
+    return [r["content"] for r in rows]
 
-        return [r["content"] for r in rows]
-
-    except Exception as e:
-        logger.error(f"Fragment retrieval failed: {e}")
-        return []
-
-# --- GET ACTIVE PROMPT ---
 async def get_active_prompt():
-    try:
-        conn = await get_connection()
+    conn = await get_connection()
 
-        row = await conn.fetchrow("""
-            SELECT content
-            FROM prompt_config
-            WHERE active = TRUE
-            LIMIT 1
-        """)
+    row = await conn.fetchrow("""
+        SELECT content
+        FROM prompt_config
+        WHERE active = TRUE
+        LIMIT 1
+    """)
 
-        await conn.close()
+    await conn.close()
 
-        if not row:
-            logger.warning("No active prompt found, using fallback")
-            return "You are Serene Branson."
+    return row["content"] if row else "You are Serene Branson."
 
-        return row["content"]
+# --- SAFE GENERATE (retry wrapper) ---
+async def safe_generate(prompt: str):
+    async with httpx.AsyncClient(timeout=120) as client:
+        for _ in range(3):
+            try:
+                res = await client.post(
+                    OLLAMA_URL,
+                    json={
+                        "model": "phi3",
+                        "prompt": prompt,
+                        "stream": False,
+                        "options": {
+                            "temperature": 0.7,
+                            "num_predict": 40
+                        }
+                    }
+                )
 
-    except Exception as e:
-        logger.error(f"Failed to fetch prompt: {e}")
-        return "You are Serene Branson."
+                data = res.json()
 
-# --- CORE ENDPOINTS ---
+                if "response" in data:
+                    return data["response"]
+
+                logger.warning(f"Ollama bad response: {data}")
+
+            except Exception as e:
+                logger.error(f"Ollama error: {e}")
+
+            await asyncio.sleep(0.5)
+
+    return "…it's—it's not, uh, coming through right now, a bit of a burtation..."
+
+# --- ENDPOINTS ---
 
 @app.post("/embed")
 async def embed(req: EmbedRequest):
-    try:
-        vec = embed_model.encode(req.text).tolist()
-        return {"embedding": vec}
-    except Exception as e:
-        logger.error(f"Embedding failed: {e}")
-        return {"error": str(e)}
+    vec = embed_model.encode(req.text).tolist()
+    return {"embedding": vec}
 
 @app.post("/generate")
 async def generate(req: Prompt):
-    try:
-        async with httpx.AsyncClient(timeout=120) as client:
-            res = await client.post(
-                OLLAMA_URL,
-                json={
-                    "model": "phi3",  # 🔥 faster model
-                    "prompt": req.prompt,
-                    "stream": False,
-                    "options": {
-                        "temperature": 0.7,  # 🔥 lower = faster
-                        "num_predict": 40
-                    }
-                }
-            )
+    response = await safe_generate(req.prompt)
+    return {"response": response}
 
-        return {"response": res.json()["response"]}
-
-    except Exception as e:
-        logger.error(f"Generation failed: {e}")
-        return {"error": str(e)}
-
-# --- ADD FRAGMENT ---
 @app.post("/add-fragment")
 async def add_fragment(data: dict, request: Request):
 
-    logger.info(f"/add-fragment called with data: {data}")
-
     if request.headers.get("x-api-key") != API_KEY:
-        logger.warning("Unauthorized request")
         return {"error": "unauthorized"}
 
-    try:
-        content = data.get("content")
+    content = data.get("content")
 
-        if not content:
-            return {"error": "missing content"}
+    embedding_list = embed_model.encode(content).tolist()
+    embedding = "[" + ",".join(map(str, embedding_list)) + "]"
 
+    conn = await get_connection()
+
+    await conn.execute("""
+        INSERT INTO style_fragments (content, embedding)
+        VALUES ($1, $2)
+    """, content, embedding)
+
+    await conn.close()
+
+    return {"status": "inserted"}
+
+@app.post("/add-fragments")
+async def add_fragments(data: dict, request: Request):
+
+    if request.headers.get("x-api-key") != API_KEY:
+        return {"error": "unauthorized"}
+
+    fragments = data.get("fragments", [])
+
+    conn = await get_connection()
+
+    for content in fragments:
         embedding_list = embed_model.encode(content).tolist()
         embedding = "[" + ",".join(map(str, embedding_list)) + "]"
-
-        conn = await get_connection()
 
         await conn.execute("""
             INSERT INTO style_fragments (content, embedding)
             VALUES ($1, $2)
         """, content, embedding)
 
-        await conn.close()
+    await conn.close()
 
-        return {"status": "inserted"}
+    return {"inserted": len(fragments)}
 
-    except Exception as e:
-        logger.error(f"Insert failed: {e}")
-        return {"error": str(e)}
-
-# --- ADD MULTIPLE FRAGMENTS ---
-@app.post("/add-fragments")
-async def add_fragments(data: dict, request: Request):
-
-    logger.info(f"/add-fragments called")
-
-    if request.headers.get("x-api-key") != API_KEY:
-        return {"error": "unauthorized"}
-
-    try:
-        fragments = data.get("fragments", [])
-
-        conn = await get_connection()
-        count = 0
-
-        for content in fragments:
-            embedding_list = embed_model.encode(content).tolist()
-            embedding = "[" + ",".join(map(str, embedding_list)) + "]"
-
-            await conn.execute("""
-                INSERT INTO style_fragments (content, embedding)
-                VALUES ($1, $2)
-            """, content, embedding)
-
-            count += 1
-
-        await conn.close()
-
-        return {"inserted": count}
-
-    except Exception as e:
-        logger.error(f"Bulk insert failed: {e}")
-        return {"error": str(e)}
-
-# --- UPDATE PROMPT ---
 @app.post("/update-prompt")
 async def update_prompt(data: dict, request: Request):
 
     if request.headers.get("x-api-key") != API_KEY:
         return {"error": "unauthorized"}
 
-    try:
-        content = data.get("content")
+    content = data.get("content")
 
-        if not content:
-            return {"error": "missing content"}
+    conn = await get_connection()
 
-        conn = await get_connection()
+    await conn.execute("UPDATE prompt_config SET active = FALSE")
 
-        await conn.execute("UPDATE prompt_config SET active = FALSE")
+    await conn.execute("""
+        INSERT INTO prompt_config (name, content, active)
+        VALUES ('live', $1, TRUE)
+    """, content)
 
-        await conn.execute("""
-            INSERT INTO prompt_config (name, content, active)
-            VALUES ('live', $1, TRUE)
-        """, content)
+    await conn.close()
 
-        await conn.close()
+    return {"status": "updated"}
 
-        return {"status": "updated"}
-
-    except Exception as e:
-        logger.error(f"Prompt update failed: {e}")
-        return {"error": str(e)}
-
-# --- DEBUG PIPELINE ---
 @app.post("/debug-generate")
 async def debug_generate(data: dict):
 
-    try:
-        user_input = data.get("input")
+    user_input = data.get("input")
 
-        if not user_input:
-            return {"error": "missing input"}
+    embedding_list = embed_model.encode(user_input).tolist()
+    embedding = "[" + ",".join(map(str, embedding_list)) + "]"
 
-        embedding_list = embed_model.encode(user_input).tolist()
-        embedding = "[" + ",".join(map(str, embedding_list)) + "]"
+    fragments = await get_fragments(embedding)
+    base_prompt = await get_active_prompt()
 
-        fragments = await get_fragments(embedding)
-        base_prompt = await get_active_prompt()
+    examples = "\n".join(f"- {f}" for f in fragments)
 
-        examples = "\n".join(f"- {f}" for f in fragments)
-
-        prompt = f"""
+    prompt = f"""
 {base_prompt}
 
 Examples of your speech:
@@ -256,26 +239,10 @@ User: {user_input}
 Respond as Serene:
 """
 
-        async with httpx.AsyncClient(timeout=120) as client:
-            res = await client.post(
-                OLLAMA_URL,
-                json={
-                    "model": "phi3",  # 🔥 faster model
-                    "prompt": prompt,
-                    "stream": False,
-                    "options": {
-                        "temperature": 0.7,
-                        "num_predict": 40
-                    }
-                }
-            )
+    response = await safe_generate(prompt)
 
-        return {
-            "response": res.json()["response"],
-            "fragments": fragments,
-            "prompt": prompt
-        }
-
-    except Exception as e:
-        logger.error(f"Debug generate failed: {e}")
-        return {"error": str(e)}
+    return {
+        "response": response,
+        "fragments": fragments,
+        "prompt": prompt
+    }
