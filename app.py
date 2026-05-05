@@ -263,7 +263,8 @@ Respond as Serene:
                     "prompt": prompt,
                     "stream": False,
                     "options": {
-                        "temperature": 0.9
+                        "temperature": 0.9,
+                        "num_predict": 60
                     }
                 }
             )
