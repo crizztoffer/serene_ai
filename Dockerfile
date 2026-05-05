@@ -18,11 +18,14 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-# --- PRELOAD MODEL (cached unless this layer changes)
+# --- CACHE BUSTER (forces rebuild when model changes)
+ARG MODEL=phi3
+
+# --- PRELOAD MODEL (cached per MODEL value)
 RUN bash -c "\
     ollama serve & \
     sleep 5 && \
-    ollama pull llama3 && \
+    ollama pull ${MODEL} && \
     pkill ollama \
 "
 
