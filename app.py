@@ -117,7 +117,7 @@ async def generate(req: Prompt):
                     "stream": False,
                     "options": {
                         "temperature": 0.9,
-                        "num_predict": 60
+                        "num_predict": 40
                     }
                 }
             )
@@ -264,7 +264,7 @@ Respond as Serene:
                     "stream": False,
                     "options": {
                         "temperature": 0.9,
-                        "num_predict": 60
+                        "num_predict": 40
                     }
                 }
             )
