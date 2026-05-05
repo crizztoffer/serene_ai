@@ -152,9 +152,10 @@ async def add_fragment(data: dict, request: Request):
 
         logger.info(f"Embedding content: {content}")
 
-        embedding = embed_model.encode(content).tolist()
+        embedding_list = embed_model.encode(content).tolist()
+        embedding = "[" + ",".join(map(str, embedding_list)) + "]"
 
-        logger.info(f"Embedding length: {len(embedding)}")
+        logger.info(f"Embedding length: {len(embedding_list)}")
 
         conn = await get_connection()
 
@@ -197,7 +198,8 @@ async def add_fragments(data: dict, request: Request):
         for content in fragments:
             logger.info(f"Inserting fragment: {content}")
 
-            embedding = embed_model.encode(content).tolist()
+            embedding_list = embed_model.encode(content).tolist()
+            embedding = "[" + ",".join(map(str, embedding_list)) + "]"
 
             await conn.execute("""
                 INSERT INTO style_fragments (content, embedding)
@@ -229,7 +231,8 @@ async def debug_generate(data: dict):
         if not user_input:
             return {"error": "missing input"}
 
-        embedding = embed_model.encode(user_input).tolist()
+        embedding_list = embed_model.encode(user_input).tolist()
+        embedding = "[" + ",".join(map(str, embedding_list)) + "]"
 
         fragments = await get_fragments(embedding)
 
