@@ -46,11 +46,10 @@ async def startup():
 
     logger.info("Embedding model loaded")
 
-    # 🔥 wait for ollama
     ready = await wait_for_ollama()
     logger.info(f"Ollama ready: {ready}")
 
-    # 🔥 warm model
+    # warm model
     try:
         async with httpx.AsyncClient(timeout=120) as client:
             await client.post(
@@ -105,7 +104,25 @@ async def get_active_prompt():
 
     return row["content"] if row else "You are Serene Branson."
 
-# --- SAFE GENERATE (retry wrapper) ---
+# --- RESPONSE CLEANUP ---
+def clean_response(text: str) -> str:
+    if not text:
+        return text
+
+    # hard stops if model leaks prompt structure
+    for stop_token in ["User:", "Respond as Serene:", "\n\nUser:"]:
+        if stop_token in text:
+            text = text.split(stop_token)[0]
+
+    # trim excessive newlines
+    text = text.strip()
+
+    # keep first paragraph only
+    text = text.split("\n\n")[0].strip()
+
+    return text
+
+# --- SAFE GENERATE ---
 async def safe_generate(prompt: str):
     async with httpx.AsyncClient(timeout=120) as client:
         for _ in range(3):
@@ -118,7 +135,15 @@ async def safe_generate(prompt: str):
                         "stream": False,
                         "options": {
                             "temperature": 0.7,
-                            "num_predict": 40
+                            "num_predict": 40,
+
+                            # 🔥 CRITICAL FIX
+                            "stop": [
+                                "User:",
+                                "\nUser:",
+                                "\n\nUser:",
+                                "Respond as Serene:"
+                            ]
                         }
                     }
                 )
@@ -126,7 +151,7 @@ async def safe_generate(prompt: str):
                 data = res.json()
 
                 if "response" in data:
-                    return data["response"]
+                    return clean_response(data["response"])
 
                 logger.warning(f"Ollama bad response: {data}")
 
