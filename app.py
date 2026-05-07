@@ -3,10 +3,8 @@ from pydantic import BaseModel
 from sentence_transformers import SentenceTransformer
 from openai import AsyncOpenAI
 import asyncpg
-import httpx
 import os
 import logging
-import asyncio
 
 app = FastAPI()
 
@@ -17,26 +15,12 @@ DB_URL = os.getenv("DATABASE_URL")
 API_KEY = os.getenv("API_KEY", "your-secret")
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
 
-MODEL_NAME = os.getenv(
-    "MODEL_NAME",
-    "qwen2.5:3b-instruct-q4_K_M"
-)
-
-OLLAMA_URL = "http://localhost:11434/api/generate"
-
 openai_client = AsyncOpenAI(
     api_key=OPENAI_API_KEY
 )
 
 embed_model = SentenceTransformer(
     "all-MiniLM-L6-v2"
-)
-
-MODEL_READY = False
-
-WAKEUP_MESSAGE = (
-    "Serene is waking up. Try again in 10 minutes. "
-    "If the problem continues to burtate, tell Crizz P."
 )
 
 STYLE_TYPES = [
@@ -57,94 +41,6 @@ STYLE_TYPES = [
     "excited",
     "dismissive"
 ]
-
-
-async def wait_for_ollama():
-
-    async with httpx.AsyncClient() as client:
-
-        for _ in range(40):
-
-            try:
-
-                r = await client.get(
-                    "http://localhost:11434/api/tags"
-                )
-
-                if r.status_code == 200:
-                    return True
-
-            except Exception:
-                pass
-
-            await asyncio.sleep(1)
-
-    return False
-
-
-async def ensure_model_loaded():
-
-    async with httpx.AsyncClient(
-        timeout=180
-    ) as client:
-
-        for _ in range(60):
-
-            try:
-
-                r = await client.get(
-                    "http://localhost:11434/api/tags"
-                )
-
-                data = r.json()
-
-                models = data.get(
-                    "models",
-                    []
-                )
-
-                for model in models:
-
-                    if MODEL_NAME in model.get(
-                        "name",
-                        ""
-                    ):
-                        return True
-
-            except Exception:
-                pass
-
-            await asyncio.sleep(1)
-
-    return False
-
-
-@app.on_event("startup")
-async def startup():
-
-    global MODEL_READY
-
-    logger.info(
-        "Starting AI service..."
-    )
-
-    logger.info(
-        f"Using model: {MODEL_NAME}"
-    )
-
-    ready = await wait_for_ollama()
-
-    logger.info(
-        f"Ollama ready: {ready}"
-    )
-
-    loaded = await ensure_model_loaded()
-
-    logger.info(
-        f"Model available: {loaded}"
-    )
-
-    MODEL_READY = loaded
 
 
 class Prompt(BaseModel):
@@ -211,8 +107,7 @@ def clean_response(text: str):
         "User:",
         "Assistant:",
         "System:",
-        "Respond as Serene:",
-        "<|im_end|>"
+        "Serene:"
     ]
 
     for token in stop_tokens:
@@ -250,14 +145,15 @@ VALID TYPES:
 
 Classification examples:
 
-"hello" -> greeting
-"how are you" -> greeting
-"what do you think about toys" -> opinion
-"pick one" -> choice
-"why did that happen" -> absurd_explanation
-"wtf was that" -> reaction
-"you are stupid" -> insult
-"bye" -> farewell
+hello -> greeting
+hi -> greeting
+how are you -> greeting
+what do you think about toys -> opinion
+pick one -> choice
+why did that happen -> absurd_explanation
+wtf was that -> reaction
+you are stupid -> insult
+bye -> farewell
 
 Return ONLY the type name.
 """
@@ -268,7 +164,7 @@ Return ONLY the type name.
                 }
             ],
             temperature=0,
-            max_tokens=6
+            max_tokens=8
         )
 
         result = (
@@ -292,7 +188,7 @@ Return ONLY the type name.
     except Exception as e:
 
         logger.error(
-            f"OpenAI classifier error: {repr(e)}"
+            f"Classifier error: {repr(e)}"
         )
 
         return "reaction"
@@ -312,40 +208,33 @@ def build_prompt(
     return f"""
 {base_prompt}
 
-REFERENCE STYLE FRAGMENTS
-TYPE: {style_type}
+STYLE TYPE:
+{style_type}
+
+STYLE REFERENCES:
 
 {fragment_block}
 
-The fragments above are style reference material only.
+The style references above are examples
+of tone and phrasing only.
 
-They are NOT valid answers.
+They are NOT answers.
 
-Study:
-- tone
-- cadence
-- phrasing
-- vocabulary
-- rhythm
-- emotional style
-
-Then create a COMPLETELY NEW response.
+Create a completely NEW response.
 
 CRITICAL RULES:
-- NEVER repeat a fragment exactly
-- NEVER partially copy fragments
-- NEVER paraphrase fragments closely
+- NEVER repeat fragments exactly
+- NEVER closely paraphrase fragments
 - NEVER ask questions
 - NEVER continue conversation
 - NEVER invite further interaction
-- NEVER output labels
-- NEVER output usernames
-- NEVER output quotation marks
-- Output ONLY the response itself
+- NEVER include usernames
+- NEVER include labels
+- NEVER include quotation marks
 - Keep response concise
-- Response must feel original
+- Output ONLY the response text
 
-User message:
+User:
 {user_input}
 
 Serene:
@@ -354,81 +243,40 @@ Serene:
 
 async def safe_generate(prompt: str):
 
-    global MODEL_READY
+    try:
 
-    if not MODEL_READY:
-        return WAKEUP_MESSAGE
+        completion = await openai_client.chat.completions.create(
+            model="gpt-4.1-mini",
+            messages=[
+                {
+                    "role": "user",
+                    "content": prompt
+                }
+            ],
+            temperature=0.95,
+            max_tokens=80
+        )
 
-    async with httpx.AsyncClient(
-        timeout=180
-    ) as client:
+        response = (
+            completion
+            .choices[0]
+            .message
+            .content
+        )
 
-        for _ in range(3):
+        return clean_response(
+            response
+        )
 
-            try:
+    except Exception as e:
 
-                res = await client.post(
-                    OLLAMA_URL,
-                    json={
-                        "model": MODEL_NAME,
-                        "prompt": prompt,
-                        "stream": False,
-                        "keep_alive": "30m",
-                        "options": {
+        logger.error(
+            f"Generation error: {repr(e)}"
+        )
 
-                            "temperature": 0.92,
-                            "top_p": 0.95,
-                            "repeat_penalty": 1.25,
-
-                            "num_predict": 48,
-                            "num_ctx": 1536,
-
-                            "stop": [
-                                "User:",
-                                "Serene:",
-                                "Assistant:",
-                                "\nUser:",
-                                "\n\nUser:"
-                            ]
-                        }
-                    }
-                )
-
-                if res.status_code != 200:
-
-                    logger.error(
-                        f"Ollama returned "
-                        f"{res.status_code}: "
-                        f"{res.text}"
-                    )
-
-                    continue
-
-                data = res.json()
-
-                if "response" in data:
-
-                    response = clean_response(
-                        data["response"]
-                    )
-
-                    return response
-
-                logger.error(
-                    f"Invalid Ollama response: "
-                    f"{data}"
-                )
-
-            except Exception as e:
-
-                logger.error(
-                    f"Ollama error: "
-                    f"{repr(e)}"
-                )
-
-            await asyncio.sleep(0.5)
-
-    return WAKEUP_MESSAGE
+        return (
+            "something just burtated"
+        )
 
 
 @app.post("/embed")
@@ -458,17 +306,6 @@ async def generate(req: Prompt):
 @app.post("/debug-generate")
 async def debug_generate(data: dict):
 
-    global MODEL_READY
-
-    if not MODEL_READY:
-
-        return {
-            "response": WAKEUP_MESSAGE,
-            "fragments": [],
-            "prompt": None,
-            "model": MODEL_NAME
-        }
-
     user_input = data.get("input")
 
     style_type = await classify_style_type(
@@ -497,7 +334,7 @@ async def debug_generate(data: dict):
         "style_type": style_type,
         "fragments": fragments,
         "prompt": final_prompt,
-        "model": MODEL_NAME
+        "model": "gpt-4.1-mini"
     }
 
 
