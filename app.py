@@ -1,6 +1,7 @@
 from fastapi import FastAPI, Request
 from pydantic import BaseModel
 from sentence_transformers import SentenceTransformer
+from openai import AsyncOpenAI
 import asyncpg
 import httpx
 import os
@@ -14,6 +15,7 @@ logger = logging.getLogger("serene-ai")
 
 DB_URL = os.getenv("DATABASE_URL")
 API_KEY = os.getenv("API_KEY", "your-secret")
+OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
 
 MODEL_NAME = os.getenv(
     "MODEL_NAME",
@@ -21,6 +23,10 @@ MODEL_NAME = os.getenv(
 )
 
 OLLAMA_URL = "http://localhost:11434/api/generate"
+
+openai_client = AsyncOpenAI(
+    api_key=OPENAI_API_KEY
+)
 
 embed_model = SentenceTransformer(
     "all-MiniLM-L6-v2"
@@ -225,105 +231,82 @@ def clean_response(text: str):
     return text.strip()
 
 
-async def safe_generate_raw(
-    prompt: str,
-    temperature=0.2,
-    num_predict=16
-):
-
-    global MODEL_READY
-
-    if not MODEL_READY:
-        return None
-
-    async with httpx.AsyncClient(
-        timeout=180
-    ) as client:
-
-        try:
-
-            res = await client.post(
-                OLLAMA_URL,
-                json={
-                    "model": MODEL_NAME,
-                    "prompt": prompt,
-                    "stream": False,
-                    "keep_alive": "30m",
-                    "options": {
-
-                        "temperature": temperature,
-                        "top_p": 0.9,
-
-                        "num_predict": num_predict,
-                        "num_ctx": 512
-                    }
-                }
-            )
-
-            if res.status_code != 200:
-
-                logger.error(
-                    f"Classifier error: {res.text}"
-                )
-
-                return None
-
-            data = res.json()
-
-            return data.get(
-                "response",
-                ""
-            ).strip()
-
-        except Exception as e:
-
-            logger.error(
-                f"Classifier exception: {repr(e)}"
-            )
-
-            return None
-
-
 async def classify_style_type(
     user_input: str
 ):
 
-    classifier_prompt = f"""
-You are selecting a conversational style category.
+    try:
 
-AVAILABLE TYPES:
+        completion = await openai_client.chat.completions.create(
+            model="gpt-4.1-nano",
+            messages=[
+                {
+                    "role": "system",
+                    "content": f"""
+You are a classification engine.
+
+Your ONLY task is selecting the best
+style category for a Discord message.
+
+VALID TYPES:
 {", ".join(STYLE_TYPES)}
 
-User message:
-"{user_input}"
+Rules:
 
-Choose the BEST matching type.
+- greetings -> hello/hi/yo/gm
+- opinion -> asks what you think
+- choice -> asks to choose
+- absurd_explanation -> asks why/how
+- reaction -> reactive/emotional
+- confusion -> uncertainty/confused
+- insult -> hostile/mockery
+- farewell -> goodbye
+- hype -> celebration/excitement
+- warning -> caution/danger
+- skeptical -> disbelief/doubt
+- denial -> rejecting something
+- dismissive -> brushing off
+- threat -> threatening tone
+- deflection -> avoiding topic
+- excited -> energetic enthusiasm
 
-Output ONLY the type name.
-""".strip()
+Return ONLY the category name.
+"""
+                },
+                {
+                    "role": "user",
+                    "content": user_input
+                }
+            ],
+            temperature=0,
+            max_tokens=6
+        )
 
-    result = await safe_generate_raw(
-        classifier_prompt,
-        temperature=0.1,
-        num_predict=8
-    )
+        result = (
+            completion
+            .choices[0]
+            .message
+            .content
+            .lower()
+            .strip()
+            .replace('"', '')
+            .replace(".", "")
+        )
 
-    if not result:
+        for style_type in STYLE_TYPES:
+
+            if result == style_type:
+                return style_type
+
         return "reaction"
 
-    result = (
-        result
-        .lower()
-        .strip()
-        .replace('"', '')
-    )
+    except Exception as e:
 
-    for style_type in STYLE_TYPES:
+        logger.error(
+            f"OpenAI classifier error: {repr(e)}"
+        )
 
-        if style_type == result:
-            return style_type
-
-    return "reaction"
+        return "reaction"
 
 
 def build_prompt(
@@ -663,7 +646,7 @@ async def update_prompt(
         INSERT INTO prompt_config (
             name,
             content,
-            active
+           active
         )
         VALUES (
             'live',
