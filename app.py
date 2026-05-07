@@ -22,7 +22,9 @@ MODEL_NAME = os.getenv(
 
 OLLAMA_URL = "http://localhost:11434/api/generate"
 
-embed_model = SentenceTransformer("all-MiniLM-L6-v2")
+embed_model = SentenceTransformer(
+    "all-MiniLM-L6-v2"
+)
 
 MODEL_READY = False
 
@@ -76,7 +78,9 @@ async def wait_for_ollama():
 
 async def ensure_model_loaded():
 
-    async with httpx.AsyncClient(timeout=180) as client:
+    async with httpx.AsyncClient(
+        timeout=180
+    ) as client:
 
         for _ in range(60):
 
@@ -88,11 +92,17 @@ async def ensure_model_loaded():
 
                 data = r.json()
 
-                models = data.get("models", [])
+                models = data.get(
+                    "models",
+                    []
+                )
 
                 for model in models:
 
-                    if MODEL_NAME in model.get("name", ""):
+                    if MODEL_NAME in model.get(
+                        "name",
+                        ""
+                    ):
                         return True
 
             except Exception:
@@ -103,71 +113,30 @@ async def ensure_model_loaded():
     return False
 
 
-async def classify_style_type(user_input: str):
-
-    lowered = user_input.lower().strip()
-
-    greeting_words = [
-        "hi",
-        "hello",
-        "hey",
-        "yo",
-        "gm",
-        "good morning",
-        "goodnight"
-    ]
-
-    for word in greeting_words:
-
-        if lowered == word or lowered.startswith(word + " "):
-            return "greeting"
-
-    if "?" in lowered:
-
-        if any(x in lowered for x in [
-            "why",
-            "how come",
-            "because"
-        ]):
-            return "absurd_explanation"
-
-        if any(x in lowered for x in [
-            "would you rather",
-            "pick",
-            "choose",
-            "which"
-        ]):
-            return "choice"
-
-        return "opinion"
-
-    if any(x in lowered for x in [
-        "wtf",
-        "crazy",
-        "wild",
-        "nah",
-        "bro"
-    ]):
-        return "reaction"
-
-    return "reaction"
-
-
 @app.on_event("startup")
 async def startup():
 
     global MODEL_READY
 
-    logger.info("Starting AI service...")
-    logger.info(f"Using model: {MODEL_NAME}")
+    logger.info(
+        "Starting AI service..."
+    )
+
+    logger.info(
+        f"Using model: {MODEL_NAME}"
+    )
 
     ready = await wait_for_ollama()
 
-    logger.info(f"Ollama ready: {ready}")
+    logger.info(
+        f"Ollama ready: {ready}"
+    )
 
     loaded = await ensure_model_loaded()
 
-    logger.info(f"Model available: {loaded}")
+    logger.info(
+        f"Model available: {loaded}"
+    )
 
     MODEL_READY = loaded
 
@@ -184,7 +153,10 @@ async def get_connection():
     return await asyncpg.connect(DB_URL)
 
 
-async def get_fragments(style_type, limit=5):
+async def get_fragments(
+    style_type,
+    limit=5
+):
 
     conn = await get_connection()
 
@@ -198,7 +170,10 @@ async def get_fragments(style_type, limit=5):
 
     await conn.close()
 
-    return [r["content"] for r in rows]
+    return [
+        r["content"]
+        for r in rows
+    ]
 
 
 async def get_active_prompt():
@@ -214,7 +189,11 @@ async def get_active_prompt():
 
     await conn.close()
 
-    return row["content"] if row else "You are Serene."
+    return (
+        row["content"]
+        if row
+        else "You are Serene."
+    )
 
 
 def clean_response(text: str):
@@ -240,7 +219,111 @@ def clean_response(text: str):
     if "?" in text:
         text = text.split("?")[0].strip()
 
-    return text
+    text = text.replace('"', "")
+    text = text.replace("\n", " ")
+
+    return text.strip()
+
+
+async def safe_generate_raw(
+    prompt: str,
+    temperature=0.2,
+    num_predict=16
+):
+
+    global MODEL_READY
+
+    if not MODEL_READY:
+        return None
+
+    async with httpx.AsyncClient(
+        timeout=180
+    ) as client:
+
+        try:
+
+            res = await client.post(
+                OLLAMA_URL,
+                json={
+                    "model": MODEL_NAME,
+                    "prompt": prompt,
+                    "stream": False,
+                    "keep_alive": "30m",
+                    "options": {
+
+                        "temperature": temperature,
+                        "top_p": 0.9,
+
+                        "num_predict": num_predict,
+                        "num_ctx": 512
+                    }
+                }
+            )
+
+            if res.status_code != 200:
+
+                logger.error(
+                    f"Classifier error: {res.text}"
+                )
+
+                return None
+
+            data = res.json()
+
+            return data.get(
+                "response",
+                ""
+            ).strip()
+
+        except Exception as e:
+
+            logger.error(
+                f"Classifier exception: {repr(e)}"
+            )
+
+            return None
+
+
+async def classify_style_type(
+    user_input: str
+):
+
+    classifier_prompt = f"""
+You are selecting a conversational style category.
+
+AVAILABLE TYPES:
+{", ".join(STYLE_TYPES)}
+
+User message:
+"{user_input}"
+
+Choose the BEST matching type.
+
+Output ONLY the type name.
+""".strip()
+
+    result = await safe_generate_raw(
+        classifier_prompt,
+        temperature=0.1,
+        num_predict=8
+    )
+
+    if not result:
+        return "reaction"
+
+    result = (
+        result
+        .lower()
+        .strip()
+        .replace('"', '')
+    )
+
+    for style_type in STYLE_TYPES:
+
+        if style_type == result:
+            return style_type
+
+    return "reaction"
 
 
 def build_prompt(
@@ -303,7 +386,9 @@ async def safe_generate(prompt: str):
     if not MODEL_READY:
         return WAKEUP_MESSAGE
 
-    async with httpx.AsyncClient(timeout=180) as client:
+    async with httpx.AsyncClient(
+        timeout=180
+    ) as client:
 
         for _ in range(3):
 
@@ -339,7 +424,9 @@ async def safe_generate(prompt: str):
                 if res.status_code != 200:
 
                     logger.error(
-                        f"Ollama returned {res.status_code}: {res.text}"
+                        f"Ollama returned "
+                        f"{res.status_code}: "
+                        f"{res.text}"
                     )
 
                     continue
@@ -355,13 +442,15 @@ async def safe_generate(prompt: str):
                     return response
 
                 logger.error(
-                    f"Invalid Ollama response: {data}"
+                    f"Invalid Ollama response: "
+                    f"{data}"
                 )
 
             except Exception as e:
 
                 logger.error(
-                    f"Ollama error: {repr(e)}"
+                    f"Ollama error: "
+                    f"{repr(e)}"
                 )
 
             await asyncio.sleep(0.5)
@@ -372,7 +461,9 @@ async def safe_generate(prompt: str):
 @app.post("/embed")
 async def embed(req: EmbedRequest):
 
-    vec = embed_model.encode(req.text).tolist()
+    vec = embed_model.encode(
+        req.text
+    ).tolist()
 
     return {
         "embedding": vec
@@ -438,9 +529,15 @@ async def debug_generate(data: dict):
 
 
 @app.post("/add-fragment")
-async def add_fragment(data: dict, request: Request):
+async def add_fragment(
+    data: dict,
+    request: Request
+):
 
-    if request.headers.get("x-api-key") != API_KEY:
+    if (
+        request.headers.get("x-api-key")
+        != API_KEY
+    ):
         return {
             "error": "unauthorized"
         }
@@ -451,7 +548,8 @@ async def add_fragment(data: dict, request: Request):
     if not content or not style_type:
 
         return {
-            "error": "missing content or style_type"
+            "error":
+            "missing content or style_type"
         }
 
     embedding_list = embed_model.encode(
@@ -486,18 +584,28 @@ async def add_fragments(
     request: Request
 ):
 
-    if request.headers.get("x-api-key") != API_KEY:
+    if (
+        request.headers.get("x-api-key")
+        != API_KEY
+    ):
         return {
             "error": "unauthorized"
         }
 
-    fragments = data.get("fragments", [])
-    style_type = data.get("style_type")
+    fragments = data.get(
+        "fragments",
+        []
+    )
+
+    style_type = data.get(
+        "style_type"
+    )
 
     if not style_type:
 
         return {
-            "error": "missing style_type"
+            "error":
+            "missing style_type"
         }
 
     conn = await get_connection()
@@ -534,7 +642,10 @@ async def update_prompt(
     request: Request
 ):
 
-    if request.headers.get("x-api-key") != API_KEY:
+    if (
+        request.headers.get("x-api-key")
+        != API_KEY
+    ):
         return {
             "error": "unauthorized"
         }
@@ -544,7 +655,8 @@ async def update_prompt(
     conn = await get_connection()
 
     await conn.execute(
-        "UPDATE prompt_config SET active = FALSE"
+        "UPDATE prompt_config "
+        "SET active = FALSE"
     )
 
     await conn.execute("""
