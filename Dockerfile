@@ -13,10 +13,11 @@ RUN curl -L https://github.com/ollama/ollama/releases/download/v0.1.48/ollama-li
 WORKDIR /app
 
 COPY requirements.txt .
+
 RUN pip install --no-cache-dir -r requirements.txt
 
-# preload Qwen model
-ARG MODEL=qwen2.5:7b-instruct-q4_K_M
+# preload Qwen 3B model
+ARG MODEL=qwen2.5:3b-instruct-q4_K_M
 
 RUN bash -c "\
     ollama serve & \
@@ -27,6 +28,6 @@ RUN bash -c "\
 
 COPY . .
 
-ENV MODEL_NAME=qwen2.5:7b-instruct-q4_K_M
+ENV MODEL_NAME=qwen2.5:3b-instruct-q4_K_M
 
 CMD ["bash", "-c", "ollama serve & uvicorn app:app --host 0.0.0.0 --port 8000"]
