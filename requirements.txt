@@ -1,6 +1,7 @@
 fastapi
 uvicorn
-httpx
 asyncpg
-sentence-transformers
+httpx
 openai
+sentence-transformers
+torch
