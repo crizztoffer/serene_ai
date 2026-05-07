@@ -161,7 +161,7 @@ async def get_connection():
 
 async def get_fragments(
     style_type,
-    limit=5
+    limit=8
 ):
 
     conn = await get_connection()
@@ -222,11 +222,11 @@ def clean_response(text: str):
 
     text = text.strip()
 
-    if "?" in text:
-        text = text.split("?")[0].strip()
-
     text = text.replace('"', "")
     text = text.replace("\n", " ")
+
+    while "  " in text:
+        text = text.replace("  ", " ")
 
     return text.strip()
 
@@ -243,34 +243,23 @@ async def classify_style_type(
                 {
                     "role": "system",
                     "content": f"""
-You are a classification engine.
-
-Your ONLY task is selecting the best
-style category for a Discord message.
+You are a conversational intent classifier.
 
 VALID TYPES:
 {", ".join(STYLE_TYPES)}
 
-Rules:
+Classification examples:
 
-- greetings -> hello/hi/yo/gm
-- opinion -> asks what you think
-- choice -> asks to choose
-- absurd_explanation -> asks why/how
-- reaction -> reactive/emotional
-- confusion -> uncertainty/confused
-- insult -> hostile/mockery
-- farewell -> goodbye
-- hype -> celebration/excitement
-- warning -> caution/danger
-- skeptical -> disbelief/doubt
-- denial -> rejecting something
-- dismissive -> brushing off
-- threat -> threatening tone
-- deflection -> avoiding topic
-- excited -> energetic enthusiasm
+"hello" -> greeting
+"how are you" -> greeting
+"what do you think about toys" -> opinion
+"pick one" -> choice
+"why did that happen" -> absurd_explanation
+"wtf was that" -> reaction
+"you are stupid" -> insult
+"bye" -> farewell
 
-Return ONLY the category name.
+Return ONLY the type name.
 """
                 },
                 {
@@ -317,46 +306,47 @@ def build_prompt(
 ):
 
     fragment_block = "\n".join(
-        f'"{fragment}"'
-        for fragment in fragments
+        fragments
     )
 
     return f"""
 {base_prompt}
 
 REFERENCE STYLE FRAGMENTS
-(RESPONSE TYPE: {style_type}):
+TYPE: {style_type}
 
 {fragment_block}
 
-The above are historical utterances.
+The fragments above are style reference material only.
 
-They are NOT direct answers.
+They are NOT valid answers.
 
-Absorb:
-- wording style
-- rhythm
+Study:
+- tone
 - cadence
-- vocabulary
 - phrasing
+- vocabulary
+- rhythm
+- emotional style
 
-Do NOT copy them directly.
+Then create a COMPLETELY NEW response.
 
-Generate a NEW response.
+CRITICAL RULES:
+- NEVER repeat a fragment exactly
+- NEVER partially copy fragments
+- NEVER paraphrase fragments closely
+- NEVER ask questions
+- NEVER continue conversation
+- NEVER invite further interaction
+- NEVER output labels
+- NEVER output usernames
+- NEVER output quotation marks
+- Output ONLY the response itself
+- Keep response concise
+- Response must feel original
 
-IMPORTANT:
-- output ONLY the reply itself
-- never continue the conversation
-- never ask follow-up questions
-- never ask the user anything
-- never request clarification
-- never invite further interaction
-- never output labels
-- never output usernames
-- never output quotation marks
-- keep the response self-contained
-
-User: {user_input}
+User message:
+{user_input}
 
 Serene:
 """.strip()
@@ -386,11 +376,11 @@ async def safe_generate(prompt: str):
                         "keep_alive": "30m",
                         "options": {
 
-                            "temperature": 0.82,
-                            "top_p": 0.90,
-                            "repeat_penalty": 1.15,
+                            "temperature": 0.92,
+                            "top_p": 0.95,
+                            "repeat_penalty": 1.25,
 
-                            "num_predict": 32,
+                            "num_predict": 48,
                             "num_ctx": 1536,
 
                             "stop": [
@@ -646,7 +636,7 @@ async def update_prompt(
         INSERT INTO prompt_config (
             name,
             content,
-           active
+            active
         )
         VALUES (
             'live',
