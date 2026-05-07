@@ -24,6 +24,13 @@ OLLAMA_URL = "http://localhost:11434/api/generate"
 
 embed_model = SentenceTransformer("all-MiniLM-L6-v2")
 
+MODEL_READY = False
+
+WAKEUP_MESSAGE = (
+    "Serene is waking up. Try again in 10 minutes. "
+    "If the problem continues to burtate, tell Crizz P."
+)
+
 
 async def wait_for_ollama():
 
@@ -48,8 +55,39 @@ async def wait_for_ollama():
     return False
 
 
+async def ensure_model_loaded():
+
+    async with httpx.AsyncClient(timeout=180) as client:
+
+        for _ in range(60):
+
+            try:
+
+                r = await client.get(
+                    "http://localhost:11434/api/tags"
+                )
+
+                data = r.json()
+
+                models = data.get("models", [])
+
+                for model in models:
+
+                    if MODEL_NAME in model.get("name", ""):
+                        return True
+
+            except Exception:
+                pass
+
+            await asyncio.sleep(1)
+
+    return False
+
+
 @app.on_event("startup")
 async def startup():
+
+    global MODEL_READY
 
     logger.info("Starting AI service...")
     logger.info(f"Using model: {MODEL_NAME}")
@@ -57,6 +95,12 @@ async def startup():
     ready = await wait_for_ollama()
 
     logger.info(f"Ollama ready: {ready}")
+
+    loaded = await ensure_model_loaded()
+
+    logger.info(f"Model available: {loaded}")
+
+    MODEL_READY = loaded
 
 
 class Prompt(BaseModel):
@@ -192,6 +236,11 @@ Serene:
 
 async def safe_generate(prompt: str):
 
+    global MODEL_READY
+
+    if not MODEL_READY:
+        return WAKEUP_MESSAGE
+
     async with httpx.AsyncClient(timeout=180) as client:
 
         for _ in range(3):
@@ -251,7 +300,7 @@ async def safe_generate(prompt: str):
 
             await asyncio.sleep(0.5)
 
-    return "idk"
+    return WAKEUP_MESSAGE
 
 
 @app.post("/embed")
@@ -276,6 +325,17 @@ async def generate(req: Prompt):
 
 @app.post("/debug-generate")
 async def debug_generate(data: dict):
+
+    global MODEL_READY
+
+    if not MODEL_READY:
+
+        return {
+            "response": WAKEUP_MESSAGE,
+            "fragments": [],
+            "prompt": None,
+            "model": MODEL_NAME
+        }
 
     user_input = data.get("input")
 
