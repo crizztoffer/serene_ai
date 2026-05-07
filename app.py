@@ -17,7 +17,7 @@ API_KEY = os.getenv("API_KEY", "your-secret")
 
 MODEL_NAME = os.getenv(
     "MODEL_NAME",
-    "qwen2.5:7b-instruct-q4_K_M"
+    "qwen2.5:3b-instruct-q4_K_M"
 )
 
 OLLAMA_URL = "http://localhost:11434/api/generate"
@@ -204,7 +204,7 @@ async def safe_generate(prompt: str):
                         "model": MODEL_NAME,
                         "prompt": prompt,
                         "stream": False,
-                        "keep_alive": -1,
+                        "keep_alive": "30m",
                         "options": {
 
                             "temperature": 0.82,
@@ -225,6 +225,14 @@ async def safe_generate(prompt: str):
                     }
                 )
 
+                if res.status_code != 200:
+
+                    logger.error(
+                        f"Ollama returned {res.status_code}: {res.text}"
+                    )
+
+                    continue
+
                 data = res.json()
 
                 if "response" in data:
@@ -235,8 +243,11 @@ async def safe_generate(prompt: str):
 
                     return response
 
+                logger.error(f"Invalid Ollama response: {data}")
+
             except Exception as e:
-                logger.error(f"Ollama error: {e}")
+
+                logger.error(f"Ollama error: {repr(e)}")
 
             await asyncio.sleep(0.5)
 
