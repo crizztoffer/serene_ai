@@ -1,4 +1,3 @@
-
 from fastapi import FastAPI, Request
 from pydantic import BaseModel
 from sentence_transformers import SentenceTransformer
@@ -16,7 +15,6 @@ logger = logging.getLogger("serene-ai")
 DB_URL = os.getenv("DATABASE_URL")
 API_KEY = os.getenv("API_KEY", "your-secret")
 
-# Qwen model
 MODEL_NAME = os.getenv(
     "MODEL_NAME",
     "qwen2.5:7b-instruct-q4_K_M"
@@ -28,10 +26,16 @@ embed_model = SentenceTransformer("all-MiniLM-L6-v2")
 
 
 async def wait_for_ollama():
+
     async with httpx.AsyncClient() as client:
+
         for _ in range(40):
+
             try:
-                r = await client.get("http://localhost:11434/api/tags")
+
+                r = await client.get(
+                    "http://localhost:11434/api/tags"
+                )
 
                 if r.status_code == 200:
                     return True
@@ -51,10 +55,13 @@ async def startup():
     logger.info(f"Using model: {MODEL_NAME}")
 
     ready = await wait_for_ollama()
+
     logger.info(f"Ollama ready: {ready}")
 
     try:
+
         async with httpx.AsyncClient(timeout=180) as client:
+
             await client.post(
                 OLLAMA_URL,
                 json={
@@ -85,7 +92,7 @@ async def get_connection():
     return await asyncpg.connect(DB_URL)
 
 
-async def get_fragments(embedding, limit=6):
+async def get_fragments(embedding, limit=5):
 
     conn = await get_connection()
 
@@ -131,11 +138,11 @@ def clean_response(text: str):
     ]
 
     for token in stop_tokens:
+
         if token in text:
             text = text.split(token)[0]
 
     text = text.strip()
-    text = text.split("\n\n")[0].strip()
 
     return text
 
@@ -143,7 +150,8 @@ def clean_response(text: str):
 def build_prompt(base_prompt, fragments, user_input):
 
     fragment_block = "\n".join(
-        f"- {fragment}" for fragment in fragments
+        f'"{fragment}"'
+        for fragment in fragments
     )
 
     return f"""
@@ -161,24 +169,33 @@ BEHAVIOR RULES:
 - Stay emotionally consistent
 - Never break character
 
-STYLE EXAMPLES:
+HISTORICAL UTTERANCES FROM SERENE:
+
+The following are REAL historical utterances previously made by Serene.
+
+These are NOT direct answers to the current user message.
+
+Use them to absorb:
+- speaking rhythm
+- wording style
+- emotional cadence
+- invented vocabulary
+- sentence structure
+- absurdist phrasing tendencies
+
+Do NOT copy them verbatim unless it feels genuinely natural.
+
+Generate a NEW response.
+
 {fragment_block}
-
-EXAMPLES:
-
-User: im cooked bro
-Serene: nah you'll recover
-
-User: should i text her
-Serene: depends what happened
-
-User: gm
-Serene: yo
 
 IMPORTANT:
 - stay in character
 - keep responses natural
 - never sound like ChatGPT
+- never directly recycle historical utterances
+- avoid repeating fragments word-for-word
+- produce an original response every time
 - output only the message itself
 
 User: {user_input}
@@ -203,12 +220,12 @@ async def safe_generate(prompt: str):
                         "stream": False,
                         "options": {
 
-                            "temperature": 0.72,
-                            "top_p": 0.88,
-                            "repeat_penalty": 1.12,
+                            "temperature": 0.82,
+                            "top_p": 0.90,
+                            "repeat_penalty": 1.15,
 
-                            "num_predict": 60,
-                            "num_ctx": 4096,
+                            "num_predict": 32,
+                            "num_ctx": 1536,
 
                             "stop": [
                                 "User:",
@@ -224,7 +241,12 @@ async def safe_generate(prompt: str):
                 data = res.json()
 
                 if "response" in data:
-                    return clean_response(data["response"])
+
+                    response = clean_response(
+                        data["response"]
+                    )
+
+                    return response
 
             except Exception as e:
                 logger.error(f"Ollama error: {e}")
@@ -239,7 +261,9 @@ async def embed(req: EmbedRequest):
 
     vec = embed_model.encode(req.text).tolist()
 
-    return {"embedding": vec}
+    return {
+        "embedding": vec
+    }
 
 
 @app.post("/generate")
@@ -247,7 +271,9 @@ async def generate(req: Prompt):
 
     response = await safe_generate(req.prompt)
 
-    return {"response": response}
+    return {
+        "response": response
+    }
 
 
 @app.post("/debug-generate")
@@ -255,8 +281,13 @@ async def debug_generate(data: dict):
 
     user_input = data.get("input")
 
-    embedding_list = embed_model.encode(user_input).tolist()
-    embedding = "[" + ",".join(map(str, embedding_list)) + "]"
+    embedding_list = embed_model.encode(
+        user_input
+    ).tolist()
+
+    embedding = "[" + ",".join(
+        map(str, embedding_list)
+    ) + "]"
 
     fragments = await get_fragments(embedding)
 
@@ -268,7 +299,9 @@ async def debug_generate(data: dict):
         user_input
     )
 
-    response = await safe_generate(final_prompt)
+    response = await safe_generate(
+        final_prompt
+    )
 
     return {
         "response": response,
@@ -286,19 +319,29 @@ async def add_fragment(data: dict, request: Request):
 
     content = data.get("content")
 
-    embedding_list = embed_model.encode(content).tolist()
-    embedding = "[" + ",".join(map(str, embedding_list)) + "]"
+    embedding_list = embed_model.encode(
+        content
+    ).tolist()
+
+    embedding = "[" + ",".join(
+        map(str, embedding_list)
+    ) + "]"
 
     conn = await get_connection()
 
     await conn.execute("""
-        INSERT INTO style_fragments (content, embedding)
+        INSERT INTO style_fragments (
+            content,
+            embedding
+        )
         VALUES ($1, $2)
     """, content, embedding)
 
     await conn.close()
 
-    return {"status": "inserted"}
+    return {
+        "status": "inserted"
+    }
 
 
 @app.post("/add-fragments")
@@ -313,17 +356,27 @@ async def add_fragments(data: dict, request: Request):
 
     for content in fragments:
 
-        embedding_list = embed_model.encode(content).tolist()
-        embedding = "[" + ",".join(map(str, embedding_list)) + "]"
+        embedding_list = embed_model.encode(
+            content
+        ).tolist()
+
+        embedding = "[" + ",".join(
+            map(str, embedding_list)
+        ) + "]"
 
         await conn.execute("""
-            INSERT INTO style_fragments (content, embedding)
+            INSERT INTO style_fragments (
+                content,
+                embedding
+            )
             VALUES ($1, $2)
         """, content, embedding)
 
     await conn.close()
 
-    return {"inserted": len(fragments)}
+    return {
+        "inserted": len(fragments)
+    }
 
 
 @app.post("/update-prompt")
@@ -341,10 +394,20 @@ async def update_prompt(data: dict, request: Request):
     )
 
     await conn.execute("""
-        INSERT INTO prompt_config (name, content, active)
-        VALUES ('live', $1, TRUE)
+        INSERT INTO prompt_config (
+            name,
+            content,
+            active
+        )
+        VALUES (
+            'live',
+            $1,
+            TRUE
+        )
     """, content)
 
     await conn.close()
 
-    return {"status": "updated"}
+    return {
+        "status": "updated"
+    }
