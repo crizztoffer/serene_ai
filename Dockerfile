@@ -20,9 +20,16 @@ COPY . .
 
 ENV MODEL_NAME=qwen2.5:3b-instruct-q4_K_M
 
-CMD ["bash", "-c", "\
+# preload model during build
+RUN bash -c "\
 ollama serve & \
 sleep 5 && \
 ollama pull qwen2.5:3b-instruct-q4_K_M && \
+pkill ollama \
+"
+
+CMD ["bash", "-c", "\
+ollama serve & \
+sleep 3 && \
 uvicorn app:app --host 0.0.0.0 --port 8000 \
 "]
