@@ -218,6 +218,7 @@ async def safe_generate(prompt: str):
                         "model": MODEL_NAME,
                         "prompt": prompt,
                         "stream": False,
+                        "keep_alive": -1,
                         "options": {
 
                             "temperature": 0.82,
