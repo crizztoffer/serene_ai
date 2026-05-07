@@ -237,6 +237,9 @@ def clean_response(text: str):
 
     text = text.strip()
 
+    if "?" in text:
+        text = text.split("?")[0].strip()
+
     return text
 
 
@@ -253,61 +256,39 @@ def build_prompt(
     )
 
     return f"""
-You are Serene, a real Discord user.
-
 {base_prompt}
 
-CURRENT RESPONSE TYPE:
-{style_type}
-
-BEHAVIOR RULES:
-- Never speak like an AI assistant
-- Never explain yourself
-- Never narrate actions
-- Keep replies concise
-- Match Discord texting style
-- Avoid formal language
-- Stay emotionally consistent
-- Never break character
-
-HISTORICAL UTTERANCES FROM SERENE:
-
-The following are REAL historical utterances previously made by Serene.
-
-These utterances specifically match:
-{style_type}
-
-These are NOT direct answers to the current user message.
-
-Absorb:
-- speaking rhythm
-- wording style
-- emotional cadence
-- invented vocabulary
-- sentence structure
-- absurdist phrasing tendencies
-
-Do NOT reuse these lines directly.
-
-Generate a completely NEW response.
+REFERENCE STYLE FRAGMENTS
+(RESPONSE TYPE: {style_type}):
 
 {fragment_block}
 
-END HISTORICAL UTTERANCES
+The above are historical utterances.
 
-The above utterances are reference material only.
+They are NOT direct answers.
 
-You MUST now generate a NEW response
-appropriate to the current message.
+Absorb:
+- wording style
+- rhythm
+- cadence
+- vocabulary
+- phrasing
+
+Do NOT copy them directly.
+
+Generate a NEW response.
 
 IMPORTANT:
-- stay in character
-- keep responses natural
-- never sound like ChatGPT
-- never directly recycle historical utterances
-- avoid repeating fragments word-for-word
-- produce an original response every time
-- output only the message itself
+- output ONLY the reply itself
+- never continue the conversation
+- never ask follow-up questions
+- never ask the user anything
+- never request clarification
+- never invite further interaction
+- never output labels
+- never output usernames
+- never output quotation marks
+- keep the response self-contained
 
 User: {user_input}
 
@@ -373,11 +354,15 @@ async def safe_generate(prompt: str):
 
                     return response
 
-                logger.error(f"Invalid Ollama response: {data}")
+                logger.error(
+                    f"Invalid Ollama response: {data}"
+                )
 
             except Exception as e:
 
-                logger.error(f"Ollama error: {repr(e)}")
+                logger.error(
+                    f"Ollama error: {repr(e)}"
+                )
 
             await asyncio.sleep(0.5)
 
@@ -397,7 +382,9 @@ async def embed(req: EmbedRequest):
 @app.post("/generate")
 async def generate(req: Prompt):
 
-    response = await safe_generate(req.prompt)
+    response = await safe_generate(
+        req.prompt
+    )
 
     return {
         "response": response
@@ -454,7 +441,9 @@ async def debug_generate(data: dict):
 async def add_fragment(data: dict, request: Request):
 
     if request.headers.get("x-api-key") != API_KEY:
-        return {"error": "unauthorized"}
+        return {
+            "error": "unauthorized"
+        }
 
     content = data.get("content")
     style_type = data.get("style_type")
@@ -492,10 +481,15 @@ async def add_fragment(data: dict, request: Request):
 
 
 @app.post("/add-fragments")
-async def add_fragments(data: dict, request: Request):
+async def add_fragments(
+    data: dict,
+    request: Request
+):
 
     if request.headers.get("x-api-key") != API_KEY:
-        return {"error": "unauthorized"}
+        return {
+            "error": "unauthorized"
+        }
 
     fragments = data.get("fragments", [])
     style_type = data.get("style_type")
@@ -535,10 +529,15 @@ async def add_fragments(data: dict, request: Request):
 
 
 @app.post("/update-prompt")
-async def update_prompt(data: dict, request: Request):
+async def update_prompt(
+    data: dict,
+    request: Request
+):
 
     if request.headers.get("x-api-key") != API_KEY:
-        return {"error": "unauthorized"}
+        return {
+            "error": "unauthorized"
+        }
 
     content = data.get("content")
 
