@@ -58,27 +58,6 @@ async def startup():
 
     logger.info(f"Ollama ready: {ready}")
 
-    try:
-
-        async with httpx.AsyncClient(timeout=180) as client:
-
-            await client.post(
-                OLLAMA_URL,
-                json={
-                    "model": MODEL_NAME,
-                    "prompt": "hello",
-                    "stream": False,
-                    "options": {
-                        "num_predict": 1
-                    }
-                }
-            )
-
-        logger.info("Qwen warmup complete")
-
-    except Exception as e:
-        logger.error(f"Warmup failed: {e}")
-
 
 class Prompt(BaseModel):
     prompt: str
