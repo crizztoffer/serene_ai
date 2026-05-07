@@ -31,6 +31,25 @@ WAKEUP_MESSAGE = (
     "If the problem continues to burtate, tell Crizz P."
 )
 
+STYLE_TYPES = [
+    "absurd_explanation",
+    "reaction",
+    "choice",
+    "opinion",
+    "denial",
+    "threat",
+    "greeting",
+    "farewell",
+    "insult",
+    "deflection",
+    "confusion",
+    "hype",
+    "skeptical",
+    "warning",
+    "excited",
+    "dismissive"
+]
+
 
 async def wait_for_ollama():
 
@@ -84,6 +103,56 @@ async def ensure_model_loaded():
     return False
 
 
+async def classify_style_type(user_input: str):
+
+    lowered = user_input.lower().strip()
+
+    greeting_words = [
+        "hi",
+        "hello",
+        "hey",
+        "yo",
+        "gm",
+        "good morning",
+        "goodnight"
+    ]
+
+    for word in greeting_words:
+
+        if lowered == word or lowered.startswith(word + " "):
+            return "greeting"
+
+    if "?" in lowered:
+
+        if any(x in lowered for x in [
+            "why",
+            "how come",
+            "because"
+        ]):
+            return "absurd_explanation"
+
+        if any(x in lowered for x in [
+            "would you rather",
+            "pick",
+            "choose",
+            "which"
+        ]):
+            return "choice"
+
+        return "opinion"
+
+    if any(x in lowered for x in [
+        "wtf",
+        "crazy",
+        "wild",
+        "nah",
+        "bro"
+    ]):
+        return "reaction"
+
+    return "reaction"
+
+
 @app.on_event("startup")
 async def startup():
 
@@ -115,16 +184,17 @@ async def get_connection():
     return await asyncpg.connect(DB_URL)
 
 
-async def get_fragments(limit=5):
+async def get_fragments(style_type, limit=5):
 
     conn = await get_connection()
 
     rows = await conn.fetch("""
         SELECT content
         FROM style_fragments
+        WHERE style_type = $1
         ORDER BY RANDOM()
-        LIMIT $1
-    """, limit)
+        LIMIT $2
+    """, style_type, limit)
 
     await conn.close()
 
@@ -170,7 +240,12 @@ def clean_response(text: str):
     return text
 
 
-def build_prompt(base_prompt, fragments, user_input):
+def build_prompt(
+    base_prompt,
+    fragments,
+    user_input,
+    style_type
+):
 
     fragment_block = "\n".join(
         f'"{fragment}"'
@@ -181,6 +256,9 @@ def build_prompt(base_prompt, fragments, user_input):
 You are Serene, a real Discord user.
 
 {base_prompt}
+
+CURRENT RESPONSE TYPE:
+{style_type}
 
 BEHAVIOR RULES:
 - Never speak like an AI assistant
@@ -195,6 +273,9 @@ BEHAVIOR RULES:
 HISTORICAL UTTERANCES FROM SERENE:
 
 The following are REAL historical utterances previously made by Serene.
+
+These utterances specifically match:
+{style_type}
 
 These are NOT direct answers to the current user message.
 
@@ -339,14 +420,21 @@ async def debug_generate(data: dict):
 
     user_input = data.get("input")
 
-    fragments = await get_fragments()
+    style_type = await classify_style_type(
+        user_input
+    )
+
+    fragments = await get_fragments(
+        style_type
+    )
 
     base_prompt = await get_active_prompt()
 
     final_prompt = build_prompt(
         base_prompt,
         fragments,
-        user_input
+        user_input,
+        style_type
     )
 
     response = await safe_generate(
@@ -355,6 +443,7 @@ async def debug_generate(data: dict):
 
     return {
         "response": response,
+        "style_type": style_type,
         "fragments": fragments,
         "prompt": final_prompt,
         "model": MODEL_NAME
@@ -368,6 +457,13 @@ async def add_fragment(data: dict, request: Request):
         return {"error": "unauthorized"}
 
     content = data.get("content")
+    style_type = data.get("style_type")
+
+    if not content or not style_type:
+
+        return {
+            "error": "missing content or style_type"
+        }
 
     embedding_list = embed_model.encode(
         content
@@ -382,10 +478,11 @@ async def add_fragment(data: dict, request: Request):
     await conn.execute("""
         INSERT INTO style_fragments (
             content,
-            embedding
+            embedding,
+            style_type
         )
-        VALUES ($1, $2)
-    """, content, embedding)
+        VALUES ($1, $2, $3)
+    """, content, embedding, style_type)
 
     await conn.close()
 
@@ -401,6 +498,13 @@ async def add_fragments(data: dict, request: Request):
         return {"error": "unauthorized"}
 
     fragments = data.get("fragments", [])
+    style_type = data.get("style_type")
+
+    if not style_type:
+
+        return {
+            "error": "missing style_type"
+        }
 
     conn = await get_connection()
 
@@ -417,10 +521,11 @@ async def add_fragments(data: dict, request: Request):
         await conn.execute("""
             INSERT INTO style_fragments (
                 content,
-                embedding
+                embedding,
+                style_type
             )
-            VALUES ($1, $2)
-        """, content, embedding)
+            VALUES ($1, $2, $3)
+        """, content, embedding, style_type)
 
     await conn.close()
 
