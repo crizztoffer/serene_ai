@@ -71,16 +71,16 @@ async def get_connection():
     return await asyncpg.connect(DB_URL)
 
 
-async def get_fragments(embedding, limit=5):
+async def get_fragments(limit=5):
 
     conn = await get_connection()
 
     rows = await conn.fetch("""
         SELECT content
         FROM style_fragments
-        ORDER BY embedding <-> $1
-        LIMIT $2
-    """, embedding, limit)
+        ORDER BY RANDOM()
+        LIMIT $1
+    """, limit)
 
     await conn.close()
 
@@ -154,7 +154,7 @@ The following are REAL historical utterances previously made by Serene.
 
 These are NOT direct answers to the current user message.
 
-Use them to absorb:
+Absorb:
 - speaking rhythm
 - wording style
 - emotional cadence
@@ -162,11 +162,18 @@ Use them to absorb:
 - sentence structure
 - absurdist phrasing tendencies
 
-Do NOT copy them verbatim unless it feels genuinely natural.
+Do NOT reuse these lines directly.
 
-Generate a NEW response.
+Generate a completely NEW response.
 
 {fragment_block}
+
+END HISTORICAL UTTERANCES
+
+The above utterances are reference material only.
+
+You MUST now generate a NEW response
+appropriate to the current message.
 
 IMPORTANT:
 - stay in character
@@ -261,15 +268,7 @@ async def debug_generate(data: dict):
 
     user_input = data.get("input")
 
-    embedding_list = embed_model.encode(
-        user_input
-    ).tolist()
-
-    embedding = "[" + ",".join(
-        map(str, embedding_list)
-    ) + "]"
-
-    fragments = await get_fragments(embedding)
+    fragments = await get_fragments()
 
     base_prompt = await get_active_prompt()
 
