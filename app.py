@@ -86,6 +86,7 @@ async def get_active_prompt():
         SELECT content
         FROM prompt_config
         WHERE active = TRUE
+        ORDER BY id DESC
         LIMIT 1
     """)
 
@@ -462,27 +463,39 @@ async def update_prompt(
 
     content = data.get("content")
 
+    if not content:
+        return {
+            "error": "missing content"
+        }
+
     conn = await get_connection()
 
-    await conn.execute(
-        "UPDATE prompt_config "
-        "SET active = FALSE"
-    )
+    try:
 
-    await conn.execute("""
-        INSERT INTO prompt_config (
-            name,
-            content,
-            active
-        )
-        VALUES (
-            'live',
-            $1,
-            TRUE
-        )
-    """, content)
+        async with conn.transaction():
 
-    await conn.close()
+            await conn.execute("""
+                UPDATE prompt_config
+                SET active = FALSE
+                WHERE active = TRUE
+            """)
+
+            await conn.execute("""
+                INSERT INTO prompt_config (
+                    name,
+                    content,
+                    active
+                )
+                VALUES (
+                    'live',
+                    $1,
+                    TRUE
+                )
+            """, content)
+
+    finally:
+
+        await conn.close()
 
     return {
         "status": "updated"
